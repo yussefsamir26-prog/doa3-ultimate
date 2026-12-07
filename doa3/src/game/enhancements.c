@@ -38,6 +38,9 @@ void enh_set_audience_density(int pct) { g_aud = pct < 0 ? 0 : (pct > 100 ? 100 
 typedef struct { unsigned key; short x, y; unsigned char skip, dens, used, pad; int next; } AudEnt;
 typedef struct { AudEnt e[AUD_MAX]; int head[AUD_CELLS]; int n; } AudTab;
 
+#define AUD_HOLD_N 512
+#define AUD_HOLD_FRAMES 45u
+static struct { unsigned key, last; } g_hold[AUD_HOLD_N];
 static unsigned g_gkey[3][AUD_GROUPS], g_gcnt[3][AUD_GROUPS], g_gsf[3][AUD_GROUPS];
 static AudTab g_tab[2];
 static unsigned g_frame_seen, g_cur, g_par;          /* g_cur: slot of the running frame */
@@ -111,9 +114,18 @@ static int audience_decide(unsigned frame, unsigned tex0, unsigned nv, unsigned 
     p1 = group_slot(t1, key, 0);
     p2 = group_slot(t2, key, 0);
     {
-        int crowd = 0;
-        if (p1 && *p1 >= AUD_MIN && g_gsf[t1][p1 - g_gcnt[t1]] * 2u >= *p1) crowd = 1;
-        if (p2 && *p2 >= AUD_MIN && g_gsf[t2][p2 - g_gcnt[t2]] * 2u >= *p2) crowd = 1;
+        int crowd = 0, hi = -1, k;
+        unsigned hs = (key >> 5) & (AUD_HOLD_N - 1u);
+        /* qualifies: 12+ draws, and at least 6 and a quarter of them small and far */
+        if (p1 && *p1 >= AUD_MIN && g_gsf[t1][p1 - g_gcnt[t1]] >= 6u && g_gsf[t1][p1 - g_gcnt[t1]] * 4u >= *p1) crowd = 1;
+        if (p2 && *p2 >= AUD_MIN && g_gsf[t2][p2 - g_gcnt[t2]] >= 6u && g_gsf[t2][p2 - g_gcnt[t2]] * 4u >= *p2) crowd = 1;
+        for (k = 0; k < 4; k++) {
+            unsigned i = (hs + (unsigned)k) & (AUD_HOLD_N - 1u);
+            if (g_hold[i].key == key) { hi = (int)i; break; }
+            if (hi < 0 && (g_hold[i].key == 0 || frame - g_hold[i].last > AUD_HOLD_FRAMES * 4u)) hi = (int)i;
+        }
+        if (crowd && hi >= 0) { g_hold[hi].key = key; g_hold[hi].last = frame; }
+        else if (!crowd && hi >= 0 && g_hold[hi].key == key && frame - g_hold[hi].last <= AUD_HOLD_FRAMES) crowd = 1;   /* sticky: no flip at the threshold */
         if (!crowd) return 0;
         g_last_active = 1;
         if (small_far) return 1;
