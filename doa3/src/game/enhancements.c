@@ -39,7 +39,7 @@ typedef struct { unsigned key; short x, y; unsigned char skip, dens, used, pad; 
 typedef struct { AudEnt e[AUD_MAX]; int head[AUD_CELLS]; int n; } AudTab;
 
 #define AUD_HOLD_N 512
-#define AUD_HOLD_FRAMES 45u
+#define AUD_HOLD_FRAMES 240u
 static struct { unsigned key, last; } g_hold[AUD_HOLD_N];
 static unsigned g_gkey[3][AUD_GROUPS], g_gcnt[3][AUD_GROUPS], g_gsf[3][AUD_GROUPS];
 static AudTab g_tab[2];
@@ -116,9 +116,9 @@ static int audience_decide(unsigned frame, unsigned tex0, unsigned nv, unsigned 
     {
         int crowd = 0, hi = -1, k;
         unsigned hs = (key >> 5) & (AUD_HOLD_N - 1u);
-        /* qualifies: 12+ draws, and at least 6 and a quarter of them small and far */
-        if (p1 && *p1 >= AUD_MIN && g_gsf[t1][p1 - g_gcnt[t1]] >= 6u && g_gsf[t1][p1 - g_gcnt[t1]] * 4u >= *p1) crowd = 1;
-        if (p2 && *p2 >= AUD_MIN && g_gsf[t2][p2 - g_gcnt[t2]] >= 6u && g_gsf[t2][p2 - g_gcnt[t2]] * 4u >= *p2) crowd = 1;
+        /* qualifies: 6+ draws in a frame, at least 4 (and an eighth) small and far. Crowd groups mix near and far figures, so a looser entry plus a long hold keeps the whole group on or off. */
+        if (p1 && *p1 >= 6u && g_gsf[t1][p1 - g_gcnt[t1]] >= 4u && g_gsf[t1][p1 - g_gcnt[t1]] * 8u >= *p1) crowd = 1;
+        if (p2 && *p2 >= 6u && g_gsf[t2][p2 - g_gcnt[t2]] >= 4u && g_gsf[t2][p2 - g_gcnt[t2]] * 8u >= *p2) crowd = 1;
         for (k = 0; k < 4; k++) {
             unsigned i = (hs + (unsigned)k) & (AUD_HOLD_N - 1u);
             if (g_hold[i].key == key) { hi = (int)i; break; }
@@ -129,7 +129,7 @@ static int audience_decide(unsigned frame, unsigned tex0, unsigned nv, unsigned 
         if (!crowd) return 0;
         g_last_active = 1;
         if (small_far) return 1;
-        return (bw > 0.0f && bw <= 150.0f && bh <= 230.0f && dw >= 4.0f) ? 1 : 0;
+        return (bw > 0.0f && bw <= 220.0f && bh <= 300.0f && dw >= 4.0f) ? 1 : 0;
     }
 #if 0
     cur = &g_tab[g_par];
