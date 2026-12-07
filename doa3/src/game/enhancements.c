@@ -58,12 +58,6 @@ int enh_audience_skip(unsigned frame, unsigned tex0, unsigned nv, unsigned ni, i
     return skip;
 }
 
-int  enh_fog_disabled(void)       { return g_no_fog; }
-int  enh_particles_disabled(void) { return g_no_particles; }
-int  enh_texture_filter(void) { return g_tex_filter; }
-void enh_set_texture_filter(int mode) { g_tex_filter = (mode >= 0 && mode <= 2) ? mode : 0; }
-void enh_set_fog_disabled(int on)       { g_no_fog = on ? 1 : 0; }
-void enh_set_particles_disabled(int on) { g_no_particles = on ? 1 : 0; }
 
 void enh_load(void)
 {
