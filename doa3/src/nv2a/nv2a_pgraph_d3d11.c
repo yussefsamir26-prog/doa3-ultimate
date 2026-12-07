@@ -3563,13 +3563,15 @@ unsigned g_doa3_dt_all;      /* every GPU-path draw */
 /* Crowd figures are small and far on screen; trees, props and fighters are not.
  * True when the batch's projected box is at most ~45x70 px (at 960x720) and
  * every vertex is in front of the camera at w >= 9. */
-static int nv_small_far_draw(uint32_t nv, float *cx, float *cy)
+static int nv_small_far_draw(uint32_t nv, float *info)
 {
+    /* info: [0] centre x, [1] centre y (960x720 units), [2] box w, [3] box h
+     * (same units), [4] smallest w (camera depth); all 0 when not measurable. */
     unsigned sw = (g_pg.surface_clip_h >> 16) & 0xFFFF;
     float sc = sw ? (float)sw / 960.0f : 1.0f, ox = g_pg.vp_offset[0], oy = g_pg.vp_offset[1];
-    float x0 = 1e30f, x1 = -1e30f, y0 = 1e30f, y1 = -1e30f;
+    float x0 = 1e30f, x1 = -1e30f, y0 = 1e30f, y1 = -1e30f, wmin = 1e30f;
     uint32_t v;
-    *cx = *cy = 0.0f;
+    info[0] = info[1] = info[2] = info[3] = info[4] = 0.0f;
     if (nv == 0 || nv > 128) return 0;
     for (v = 0; v < nv; v++) {
         const float *in = s_gv[v].pos;
@@ -3577,13 +3579,15 @@ static int nv_small_far_draw(uint32_t nv, float *cx, float *cy)
         for (r = 0; r < 4; r++)
             c[r] = in[0] * g_pg.composite[r * 4 + 0] + in[1] * g_pg.composite[r * 4 + 1] +
                    in[2] * g_pg.composite[r * 4 + 2] + in[3] * g_pg.composite[r * 4 + 3];
-        if (!(c[3] >= 9.0f)) return 0;
+        if (!(c[3] > 0.0f)) return 0;
+        if (c[3] < wmin) wmin = c[3];
         c[0] = c[0] / c[3] + ox; c[1] = c[1] / c[3] + oy;
         if (c[0] < x0) x0 = c[0]; if (c[0] > x1) x1 = c[0];
         if (c[1] < y0) y0 = c[1]; if (c[1] > y1) y1 = c[1];
     }
-    *cx = (x0 + x1) * 0.5f / sc; *cy = (y0 + y1) * 0.5f / sc;
-    return (x1 - x0) <= 45.0f * sc && (y1 - y0) <= 70.0f * sc;
+    info[0] = (x0 + x1) * 0.5f / sc; info[1] = (y0 + y1) * 0.5f / sc;
+    info[2] = (x1 - x0) / sc; info[3] = (y1 - y0) / sc; info[4] = wmin;
+    return wmin >= 9.0f && (x1 - x0) <= 45.0f * sc && (y1 - y0) <= 70.0f * sc;
 }
 
 static int nv_gpu_ff_submit(IDirect3DDevice8 *dev, const NvBatchCtx *ctx, int prim, int is_quads)
@@ -3940,11 +3944,12 @@ static int nv_gpu_ff_submit(IDirect3DDevice8 *dev, const NvBatchCtx *ctx, int pr
         int clipped = nv_apply_window_clip(0);
         dev->lpVtbl->BeginScene(dev);
         int aud_skip = 0;
-        if (enh_audience_density() < 100) {   /* fork: Audience density */
-            float ax, ay;
-            int sf = nv_small_far_draw(nv, &ax, &ay);
+        if (enh_audience_density() < 100 || enh_audience_log_active()) {   /* fork: Audience density */
+            float ai[5];
+            int sf = nv_small_far_draw(nv, ai);
             aud_skip = enh_audience_skip(g_pg.frame, g_pg.tex[0].offset ^ (d3d8_OffscreenTargetActive() ? 0x5BD1E995u : 0u),
-                                         nv, ni, sf, ax, ay);
+                                         nv, ni, sf, ai[0], ai[1], ai[2], ai[3], ai[4],
+                                         d3d8_OffscreenTargetActive());
         }
         if (!aud_skip)
         d3d8_DrawNv2aFF(s_gv, nv, s_gi, ni,

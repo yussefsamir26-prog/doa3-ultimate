@@ -552,6 +552,13 @@ void DrawVideoSection()
             HelpMarker("Thins out small, distant crowd figures in stages like X Octagon (100% = as the game draws). "
                        "Experimental: it removes a share of small far-away models the game repeats dozens of times "
                        "per frame, so set it back to 100% if something looks wrong.");
+            {
+                int left = enh_audience_log_frames_left();
+                if (left > 0) ImGui::TextDisabled("Recording audience log... %d frames left", left);
+                else if (ImGui::Button("Record audience log")) enh_audience_log_start();
+                HelpMarker("Records about 15 seconds (900 frames) of what the thinning sees into doa3_audience_log.txt next to DOA3.exe. "
+                           "Press it, close the menu at once and play where the flicker shows, then send that file. It works at any density.");
+            }
         }
     }
 

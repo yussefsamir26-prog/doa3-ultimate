@@ -17,7 +17,13 @@ void enh_set_audience_density(int pct);
  * that may be thinned); screen_x/y is its centre in 960x720 units, used to
  * keep the choice stable per object from frame to frame. */
 int  enh_audience_skip(unsigned frame, unsigned tex0, unsigned nverts, unsigned nidx, int small_far,
-                       float screen_x, float screen_y);
+                       float screen_x, float screen_y, float box_w, float box_h, float depth_w, int offscreen);
+/* Diagnostic: record ~900 frames of what the thinning sees and decides into
+ * doa3_audience_log.txt next to DOA3.exe (works at any density, at 100% it
+ * only observes). */
+void enh_audience_log_start(void);
+int  enh_audience_log_active(void);   /* non-zero while recording */
+int  enh_audience_log_frames_left(void);
 void enh_load(void);          /* reads doa3_settings.ini */
 int  enh_save(void);          /* non-zero on success */
 void enh_reset(void);         /* defaults (not saved until enh_save) */

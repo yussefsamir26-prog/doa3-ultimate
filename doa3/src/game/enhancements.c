@@ -7,6 +7,7 @@
 #include <math.h>
 #include "enhancements.h"
 #include "video_settings.h"   /* doa3_settings_ini_path */
+#include "exe_path.h"
 
 static volatile int g_aud = 100;
 
@@ -72,7 +73,9 @@ static void tab_clear(AudTab *t)
     for (i = 0; i < AUD_CELLS; i++) t->head[i] = -1;
 }
 
-int enh_audience_skip(unsigned frame, unsigned tex0, unsigned nv, unsigned ni, int small_far, float x, float y)
+static int g_last_active, g_last_fresh;       /* set by audience_decide, read by the log */
+
+static int audience_decide(unsigned frame, unsigned tex0, unsigned nv, unsigned ni, int small_far, float x, float y)
 {
     unsigned key = group_key(tex0, nv, ni);
     unsigned *c, *p1, *p2;
@@ -90,6 +93,7 @@ int enh_audience_skip(unsigned frame, unsigned tex0, unsigned nv, unsigned ni, i
         g_acc = 0;
         t1 = (int)((g_cur + 2u) % 3u); t2 = (int)((g_cur + 1u) % 3u);
     }
+    g_last_active = 0; g_last_fresh = 0;
     c = group_slot((int)g_cur, key, 1);
     if (c) (*c)++;
     if (g_aud >= 100 || !small_far) return 0;
@@ -97,6 +101,7 @@ int enh_audience_skip(unsigned frame, unsigned tex0, unsigned nv, unsigned ni, i
     p1 = group_slot(t1, key, 0);
     p2 = group_slot(t2, key, 0);
     if (!((p1 && *p1 >= AUD_MIN) || (p2 && *p2 >= AUD_MIN))) return 0;
+    g_last_active = 1;
 
     cur = &g_tab[g_cur & 1u];
     prev = &g_tab[(g_cur + 1u) & 1u];
@@ -118,6 +123,7 @@ int enh_audience_skip(unsigned frame, unsigned tex0, unsigned nv, unsigned ni, i
             }
         if (best >= 0) { prev->e[best].used = 1; skip = prev->e[best].skip; found = 1; }
         else {                               /* fresh choice, evenly spread */
+            g_last_fresh = 1;
             g_acc += g_aud;
             if (g_acc >= 100) { g_acc -= 100; skip = 0; } else skip = 1;
         }
@@ -133,6 +139,96 @@ int enh_audience_skip(unsigned frame, unsigned tex0, unsigned nv, unsigned ni, i
         }
         return skip;
     }
+}
+
+/* ---- diagnostic log ---- */
+#define LOG_FRAMES 900
+#define LG_N 768
+typedef struct {
+    unsigned key, tex0, nv, ni, off, draws, sf, cand, skipped, fresh;
+    double sbw, sbh; float wmin, wmax;
+} LogGroup;
+static FILE *g_log;
+static int g_log_left, g_log_arm;
+static LogGroup g_lg[LG_N];
+static unsigned g_lf_frame, g_lf_draws, g_lf_sf, g_lf_cand, g_lf_skip, g_lf_fresh, g_lf_idx;
+
+void enh_audience_log_start(void) { g_log_arm = 1; }
+int  enh_audience_log_active(void) { return g_log_arm || g_log != NULL; }
+int  enh_audience_log_frames_left(void) { return g_log ? g_log_left : 0; }
+
+static void log_frame_line(void)
+{
+    if (!g_log) return;
+    fprintf(g_log, "F %u draws %u small_far %u candidates %u skipped %u fresh_choices %u\n",
+            g_lf_frame, g_lf_draws, g_lf_sf, g_lf_cand, g_lf_skip, g_lf_fresh);
+    g_lf_draws = g_lf_sf = g_lf_cand = g_lf_skip = g_lf_fresh = 0;
+}
+
+static void log_finish(void)
+{
+    int i;
+    if (!g_log) return;
+    fprintf(g_log, "\nGROUPS (over the recording; only groups drawn 20+ times in total)\n"
+                   "tex0 verts idx offscreen | draws small_far candidates skipped fresh | avg box w x h (px at 960x720) | camera depth w min..max\n");
+    for (i = 0; i < LG_N; i++) {
+        const LogGroup *g = &g_lg[i];
+        if (!g->key || g->draws < 20) continue;
+        fprintf(g_log, "%08X %u %u %u | %u %u %u %u %u | %.0f x %.0f | %.1f..%.1f\n", g->tex0, g->nv, g->ni, g->off,
+                g->draws, g->sf, g->cand, g->skipped, g->fresh, g->sbw / g->draws, g->sbh / g->draws, g->wmin, g->wmax);
+    }
+    fprintf(g_log, "END\n");
+    fclose(g_log);
+    g_log = NULL;
+}
+
+static void log_draw(unsigned tex0, unsigned nv, unsigned ni, int small_far, int skip, float bw, float bh, float dw, int off)
+{
+    unsigned key = group_key(tex0 ^ (off ? 0x5BD1E995u : 0u), nv, ni), s = (key >> 5) % LG_N, k;
+    LogGroup *g = NULL;
+    for (k = 0; k < 16; k++) {
+        LogGroup *q = &g_lg[(s + k) % LG_N];
+        if (q->key == key || !q->key) { g = q; break; }
+    }
+    g_lf_draws++;
+    if (small_far) g_lf_sf++;
+    if (g_last_active) g_lf_cand++;
+    if (skip) g_lf_skip++;
+    if (g_last_fresh) g_lf_fresh++;
+    if (!g) return;
+    if (!g->key) { g->key = key; g->tex0 = tex0; g->nv = nv; g->ni = ni; g->off = off ? 1u : 0u; g->wmin = 1e30f; g->wmax = 0.0f; }
+    g->draws++; if (small_far) g->sf++; if (g_last_active) g->cand++; if (skip) g->skipped++; if (g_last_fresh) g->fresh++;
+    g->sbw += bw; g->sbh += bh;
+    if (dw > 0.0f) { if (dw < g->wmin) g->wmin = dw; if (dw > g->wmax) g->wmax = dw; }
+}
+
+int enh_audience_skip(unsigned frame, unsigned tex0, unsigned nv, unsigned ni, int small_far,
+                      float x, float y, float bw, float bh, float dw, int off)
+{
+    int skip;
+    if (g_log_arm && !g_log) {               /* start recording at a frame boundary */
+        char path[MAX_PATH];
+        g_log_arm = 0;
+        doa3_exe_file_ansi("doa3_audience_log.txt", path, sizeof path);
+        g_log = fopen(path, "w");
+        if (g_log) {
+            memset(g_lg, 0, sizeof g_lg);
+            g_log_left = LOG_FRAMES; g_lf_frame = frame;
+            g_lf_draws = g_lf_sf = g_lf_cand = g_lf_skip = g_lf_fresh = 0;
+            fprintf(g_log, "DOA3 audience density log. density=%d%% (100 = observe only, nothing skipped)\n"
+                           "Per frame: all draws, small_far = small and far enough to be thinned, candidates = small_far draws of\n"
+                           "a group repeated %d+ times, skipped, fresh_choices = candidates with no match from the last frame.\n\n",
+                    g_aud, AUD_MIN);
+        }
+    }
+    if (g_log && frame != g_lf_frame) {
+        log_frame_line();
+        g_lf_frame = frame;
+        if (--g_log_left <= 0) log_finish();
+    }
+    skip = audience_decide(frame, tex0, nv, ni, small_far, x, y);
+    if (g_log) log_draw(tex0, nv, ni, small_far, skip, bw, bh, dw, off);
+    return skip;
 }
 
 void enh_load(void)
