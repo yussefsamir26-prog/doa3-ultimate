@@ -155,6 +155,7 @@ set(GAME_SOURCES
     doa3.rc                  # window/taskbar/exe icon
     movie_present.c
     video_settings.c
+    enhancements.c           # fork: audience density
     audio_settings.c
     game_audio.c
     debug_settings.c

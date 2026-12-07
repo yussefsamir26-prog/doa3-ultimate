@@ -50,6 +50,7 @@ void pgraph_d3d11_geometry_stats(uint64_t *hits,uint64_t *misses,uint64_t *verts
 #include "../game/debug_capture.h"
 #include "../game/debug_settings.h"
 #include "../game/video_settings.h"
+#include "../game/enhancements.h"
 #include "../perf_capture.h"
 extern IDirect3DDevice8 *xbox_GetD3DDevice(void);
 extern HRESULT d3d8_CreateUploadTexture(UINT, UINT, UINT, D3DFORMAT, IDirect3DTexture8 **);
@@ -3606,6 +3607,30 @@ static int nv_geometry_inputs(NvGeometryKey *key,NvGeometrySpan spans[5],unsigne
 LONGLONG g_doa3_dt[6];       /* fetch, state, constants, combiners, d3d draw, cleanup */
 unsigned g_doa3_dt_n;        /* timed draws (one in 16, 0.0.192) */
 unsigned g_doa3_dt_all;      /* every GPU-path draw */
+/* Crowd figures are small and far on screen; trees, props and fighters are not.
+ * True when the batch's projected box is at most ~45x70 px (at 960x720) and
+ * every vertex is in front of the camera at w >= 9. */
+static int nv_small_far_draw(const Nv2aFFVertex *verts, uint32_t nv)
+{
+    unsigned sw = (g_pg.surface_clip_h >> 16) & 0xFFFF;
+    float sc = sw ? (float)sw / 960.0f : 1.0f, ox = g_pg.vp_offset[0], oy = g_pg.vp_offset[1];
+    float x0 = 1e30f, x1 = -1e30f, y0 = 1e30f, y1 = -1e30f;
+    uint32_t v;
+    if (nv == 0 || nv > 128) return 0;
+    for (v = 0; v < nv; v++) {
+        const float *in = verts[v].pos;
+        float c[4]; int r;
+        for (r = 0; r < 4; r++)
+            c[r] = in[0] * g_pg.composite[r * 4 + 0] + in[1] * g_pg.composite[r * 4 + 1] +
+                   in[2] * g_pg.composite[r * 4 + 2] + in[3] * g_pg.composite[r * 4 + 3];
+        if (!(c[3] >= 9.0f)) return 0;
+        c[0] = c[0] / c[3] + ox; c[1] = c[1] / c[3] + oy;
+        if (c[0] < x0) x0 = c[0]; if (c[0] > x1) x1 = c[0];
+        if (c[1] < y0) y0 = c[1]; if (c[1] > y1) y1 = c[1];
+    }
+    return (x1 - x0) <= 45.0f * sc && (y1 - y0) <= 70.0f * sc;
+}
+
 static int nv_gpu_ff_submit(IDirect3DDevice8 *dev, const NvBatchCtx *ctx, int prim, int is_quads)
 {
     uint32_t n = g_pg.idx_count, i, lo = 0, nv = 0, ni = 0, need_idx;
@@ -3981,9 +4006,14 @@ geometry_ready:
         int clipped = nv_apply_window_clip(0);
         dev->lpVtbl->BeginScene(dev);
         int topology=(prim == D3DPT_TRIANGLESTRIP) ? 5 : 4;
+        /* fork: Audience density thins small, far, heavily repeated batches. */
+        int aud_skip = enh_audience_skip(g_pg.frame, g_pg.tex[0].offset, nv, ni,
+                                         enh_audience_density() < 100 ? nv_small_far_draw(draw_verts, nv) : 0);
         /* Admit GPU buffers only on a verified second use. One-off animated
          * geometry keeps the existing upload rings, avoiding CreateBuffer
          * churn. Exact source matches remain mandatory for every reuse. */
+        if(aud_skip) { /* fork: draw skipped */ }
+        else {
         if(geometry_hit && !geometry->mesh)
             geometry->mesh=d3d8_Nv2aFF_MeshCreate(draw_verts,nv,draw_indices,ni);
         if(geometry_hit && geometry->mesh && d3d8_DrawNv2aFFMesh(geometry->mesh,topology,&cb)>=0)
@@ -3991,6 +4021,7 @@ geometry_ready:
         else {
             if(geometry && geometry->mesh){d3d8_Nv2aFF_MeshDestroy(geometry->mesh);geometry->mesh=NULL;}
             d3d8_DrawNv2aFF(draw_verts,nv,draw_indices,ni,topology,&cb);
+        }
         }
         if (clipped) { extern void d3d8_ResetScissorRect(void); d3d8_ResetScissorRect(); }
     }

@@ -30,6 +30,7 @@ extern "C" {
 #include "pad_mapping.h"
 extern "C" const char *ds4_model_name(int slot);   /* input/ds4_device.c */
 #include "../game/video_settings.h"
+#include "../game/enhancements.h"
 #include "../game/audio_settings.h"
 #include "../game/game_audio.h"
 #include "../game/debug_settings.h"
@@ -1889,7 +1890,7 @@ void SaveScreen(MenuScreen scr)
     switch (scr) {
     case SCR_DISPLAY: {
         char v[16];
-        ok = video_settings_save();
+        ok = video_settings_save() && enh_save();
         _snprintf_s(v, sizeof v, _TRUNCATE, "%d", g_menu_scale);
         ok = WritePrivateProfileStringA("General", "MenuScale", v, doa3_settings_ini_path()) && ok;
         break;
@@ -2041,7 +2042,7 @@ void DrawDisplayScreen()
             g_screen_dirty = true;
         }
     }
-    int ar = video_get_aspect();
+    int ar = video_get_aspect_setting();
     if (pm::Choice("Aspect ratio", ar, kAspect, VIDEO_ASPECT_COUNT,
                    "The shape of the picture. 4:3 is the original; the wide shapes show more of each scene.")) {
         video_set_aspect(ar);
@@ -2055,6 +2056,55 @@ void DrawDisplayScreen()
         video_set_scale(sc + 1);
         MenuPauseRefresh();
         g_screen_dirty = true;
+    }
+    {   /* fork: custom resolution, Width / Height digits, then Apply */
+        static char s_w[5] = "    ", s_h[5] = "    ";
+        static int s_ew = 0, s_eh = 0, s_init = 0;
+        if (!s_init) {
+            unsigned gw, gh;
+            if (video_get_custom_width() > 0) { gw = (unsigned)video_get_custom_width(); gh = (unsigned)video_get_custom_height(); }
+            else video_guest_target_size(video_get_aspect(), &gw, &gh);
+            _snprintf_s(s_w, sizeof s_w, _TRUNCATE, "%-4u", gw > 9999 ? 9999u : gw);
+            _snprintf_s(s_h, sizeof s_h, _TRUNCATE, "%-4u", gh > 9999 ? 9999u : gh);
+            s_init = 1;
+        }
+        pm::Chars("Custom width", s_w, 4, "0123456789", s_ew,
+                  "Type the render width in pixels (160 to 8192): Enter starts typing, Enter ends. Then choose Apply custom resolution.");
+        pm::Chars("Custom height", s_h, 4, "0123456789", s_eh,
+                  "Type the render height in pixels (160 to 8192): Enter starts typing, Enter ends. Then choose Apply custom resolution.");
+        char cur[64];
+        if (video_get_custom_width() > 0)
+            _snprintf_s(cur, sizeof cur, _TRUNCATE, "%d x %d", video_get_custom_width(), video_get_custom_height());
+        else
+            _snprintf_s(cur, sizeof cur, _TRUNCATE, "Off");
+        if (pm::Action("Apply custom resolution",
+                       "Renders at exactly the Width x Height above and the view follows its shape; it replaces Aspect ratio and Internal resolution while on. Very large sizes need a strong graphics card. Display Back keeps it; use Reset to defaults to go back to the presets.",
+                       true, cur)) {
+            int w = atoi(s_w), h = atoi(s_h);
+            if (w < VIDEO_CUSTOM_SIZE_MIN) w = VIDEO_CUSTOM_SIZE_MIN;
+            if (w > VIDEO_CUSTOM_SIZE_MAX) w = VIDEO_CUSTOM_SIZE_MAX;
+            if (h < VIDEO_CUSTOM_SIZE_MIN) h = VIDEO_CUSTOM_SIZE_MIN;
+            if (h > VIDEO_CUSTOM_SIZE_MAX) h = VIDEO_CUSTOM_SIZE_MAX;
+            _snprintf_s(s_w, sizeof s_w, _TRUNCATE, "%-4d", w);
+            _snprintf_s(s_h, sizeof s_h, _TRUNCATE, "%-4d", h);
+            video_set_custom_size(w, h);
+            MenuPauseRefresh();
+            g_screen_dirty = true;
+        }
+        if (video_get_custom_width() > 0 &&
+            pm::Action("Use preset resolution", "Turns the custom resolution off and goes back to Aspect ratio and Internal resolution above.")) {
+            video_set_custom_size(0, 0);
+            MenuPauseRefresh();
+            g_screen_dirty = true;
+        }
+    }
+    {   /* fork: audience density */
+        int ad = enh_audience_density();
+        if (pm::Slider("Audience density", ad, 0, 100, 5, "%d%%",
+                       "Thins out small, distant crowd figures in stages like X Octagon (100% = as the game draws). "
+                       "It removes a share of small far-away models the game repeats dozens of times per frame; "
+                       "set it back to 100% if something looks wrong."))
+            enh_set_audience_density(ad);
     }
     static const char *const kReflect[] = { "1x", "2x", "4x", "8x" };
     int rs = video_get_reflection_scale();
@@ -2091,6 +2141,8 @@ void DrawDisplayScreen()
         video_set_window_mode(VIDEO_BORDERLESS);
         video_set_aspect(VIDEO_ASPECT_16_9);
         video_set_scale(3);
+        video_set_custom_size(0, 0);
+        enh_reset();
         video_set_movie_full_range(0);
         video_set_reflection_scale(1);
         MenuPauseRefresh();

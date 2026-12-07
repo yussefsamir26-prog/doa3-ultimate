@@ -37,6 +37,7 @@ static void doa3_perf_shutdown(void);
 #include "ui/doa3_ui.h"
 #include "ui/doa3_setup.h"
 #include "xiso_extract.h"
+#include "enhancements.h"
 #include "video_settings.h"
 #include "audio_settings.h"
 #include "debug_settings.h"
@@ -274,6 +275,7 @@ static int doa3_init_graphics(void)
     unsigned gw, gh;
 
     video_settings_load();
+    enh_load();
     audio_settings_load();
     debug_settings_load();
     /* Diagnostics on (Debug menu / [Debug] AutoCapture) also turns on the

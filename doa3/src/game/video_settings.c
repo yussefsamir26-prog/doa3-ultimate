@@ -13,6 +13,7 @@
 
 #include "video_settings.h"
 #include "xbe_layout.h"   /* DOA3_XBE_ID_<version> */
+#include "free_camera.h"
 
 extern HWND d3d8_GetHWND(void);
 extern ptrdiff_t g_xbox_mem_offset;
@@ -22,9 +23,26 @@ static int g_aspect      = VIDEO_ASPECT_16_9;
 static int g_scale       = 3;
 static volatile int g_movie_full_range;   /* read by the movie decode thread */
 static int g_monitor;   /* rollback.369: 0 the window's screen, else Windows' display number */
+static int g_custom_w    = 0;   /* fork: custom render size; both 0 = preset */
+static int g_custom_h    = 0;
 
 int video_get_window_mode(void) { return g_window_mode; }
-int video_get_aspect(void)      { return g_aspect; }
+/* Fork: with a custom width x height the aspect that the rest of the port acts
+ * on (HUD layout, ultrawide handling) is the closest preset to that shape; the
+ * projection and display ratios use the real width / height. */
+static int custom_active(void) { return g_custom_w > 0 && g_custom_h > 0; }
+static int eff_aspect(void)
+{
+    float r;
+    if (!custom_active()) return g_aspect;
+    r = (float)g_custom_w / (float)g_custom_h;
+    if (r < 1.55f) return VIDEO_ASPECT_4_3_FULL;
+    if (r <= 1.85f) return VIDEO_ASPECT_16_9;
+    if (r <= 2.8f) return VIDEO_ASPECT_21_9;
+    return VIDEO_ASPECT_32_9;
+}
+int video_get_aspect(void)      { return eff_aspect(); }
+int video_get_aspect_setting(void) { return g_aspect; }
 int video_get_scale(void)       { return g_scale; }
 int video_get_movie_full_range(void) { return g_movie_full_range; }
 void video_set_movie_full_range(int on) { g_movie_full_range = on ? 1 : 0; }
@@ -48,6 +66,7 @@ const char *video_aspect_name(int aspect)
 
 float video_display_aspect(int aspect)
 {
+    if (custom_active()) return (float)g_custom_w / (float)g_custom_h;
     switch (valid_aspect(aspect)) {
     case VIDEO_ASPECT_4_3_FULL: case VIDEO_ASPECT_4_3_ANAMORPHIC: return 4.0f / 3.0f;
     case VIDEO_ASPECT_21_9: return 21.0f / 9.0f;
@@ -58,6 +77,7 @@ float video_display_aspect(int aspect)
 
 float video_projection_ratio(int aspect)
 {
+    if (custom_active()) return (float)g_custom_h / (float)g_custom_w;
     switch (valid_aspect(aspect)) {
     case VIDEO_ASPECT_4_3_FULL: return 3.0f / 4.0f;
     case VIDEO_ASPECT_21_9: return 9.0f / 21.0f;
@@ -69,7 +89,12 @@ float video_projection_ratio(int aspect)
 void video_hud_region(unsigned target_width, float *x, float *width)
 {
     float w = (float)target_width;
-    if (g_aspect == VIDEO_ASPECT_21_9) w *= 16.0f / 21.0f;
+    if (custom_active()) {
+        /* centered 16:9 canvas when wider than 16:9, full width otherwise */
+        float r = (float)g_custom_w / (float)g_custom_h;
+        if (r > 16.0f / 9.0f + 0.01f) w *= (16.0f / 9.0f) / r;
+    }
+    else if (g_aspect == VIDEO_ASPECT_21_9) w *= 16.0f / 21.0f;
     else if (g_aspect == VIDEO_ASPECT_32_9) w *= 0.5f;
     /* 0.2.25: whole pixels, so the 16:9 canvas sits on the same pixel grid
      * at 21:9 and 32:9 as at 16:9 (32:9 at 1x put it 0.75 px right). */
@@ -105,14 +130,23 @@ int video_settings_load(void)
     g_reflection_scale = valid_reflection_scale((int)GetPrivateProfileIntA("Video", "ReflectionResolution", 1, p));
     g_monitor = (int)GetPrivateProfileIntA("Video", "Monitor", 0, p);   /* rollback.369 */
     if (g_monitor < 0 || g_monitor > 64) g_monitor = 0;
+    {   /* fork: custom size */
+        int cw  = (int)GetPrivateProfileIntA("Video", "CustomWidth", 0, p);
+        int ch  = (int)GetPrivateProfileIntA("Video", "CustomHeight", 0, p);
+        g_custom_w = g_custom_h = 0;
+        if (cw >= VIDEO_CUSTOM_SIZE_MIN && cw <= VIDEO_CUSTOM_SIZE_MAX &&
+            ch >= VIDEO_CUSTOM_SIZE_MIN && ch <= VIDEO_CUSTOM_SIZE_MAX) { g_custom_w = cw; g_custom_h = ch; }
+    }
     return GetFileAttributesA(p) != INVALID_FILE_ATTRIBUTES;
 }
 
 int video_settings_save(void)
 {
     const char *p = doa3_settings_ini_path();
-    char aspect[16], mon[16];
+    char aspect[16], mon[16], custom_w[16], custom_h[16];
     _snprintf_s(aspect, sizeof(aspect), _TRUNCATE, "%d", g_aspect);
+    _snprintf_s(custom_w, sizeof(custom_w), _TRUNCATE, "%d", g_custom_w);
+    _snprintf_s(custom_h, sizeof(custom_h), _TRUNCATE, "%d", g_custom_h);
     _snprintf_s(mon, sizeof(mon), _TRUNCATE, "%d", g_monitor);
     /* WindowMode: 0 = windowed, 1 = borderless fullscreen.
      * AspectRatio: Full 4:3, Anamorphic 4:3, 16:9, 21:9, 32:9 (0..4).
@@ -121,7 +155,10 @@ int video_settings_save(void)
      * MovieColors: 0 = Limited (video levels), 1 = Full.
      * ReflectionResolution: 1, 2, 4 or 8 times the Xbox's reflection size.
      * Monitor: 0 = the screen the window is on, N = Windows' display N. */
-    return WritePrivateProfileStringA("Video", "WindowMode",
+    /* CustomWidth/CustomHeight: 0 = use InternalResolution (fork). */
+    return WritePrivateProfileStringA("Video", "CustomWidth", custom_w, p) &&
+           WritePrivateProfileStringA("Video", "CustomHeight", custom_h, p) &&
+           WritePrivateProfileStringA("Video", "WindowMode",
                                       g_window_mode ? "1" : "0", p) &&
            WritePrivateProfileStringA("Video", "Widescreen",
                                       g_aspect <= VIDEO_ASPECT_4_3_ANAMORPHIC ? "0" : "1", p) &&
@@ -152,8 +189,19 @@ static void video_base_size(int aspect, unsigned *w, unsigned *h)
 void video_guest_target_size(int aspect, unsigned *w, unsigned *h)
 {
     video_base_size(aspect, w, h);
+    if (custom_active()) { *w = (unsigned)g_custom_w; *h = (unsigned)g_custom_h; return; }
     *w *= (unsigned)g_scale;
     *h *= (unsigned)g_scale;
+}
+
+int video_get_custom_width(void)  { return g_custom_w; }
+int video_get_custom_height(void) { return g_custom_h; }
+void video_set_custom_size(int w, int h)
+{
+    /* Applied at the next frame boundary, like the preset. 0, 0 = preset. */
+    if (w >= VIDEO_CUSTOM_SIZE_MIN && w <= VIDEO_CUSTOM_SIZE_MAX &&
+        h >= VIDEO_CUSTOM_SIZE_MIN && h <= VIDEO_CUSTOM_SIZE_MAX) { g_custom_w = w; g_custom_h = h; }
+    else g_custom_w = g_custom_h = 0;
 }
 
 void video_set_scale(int scale)
@@ -166,7 +214,7 @@ void video_set_scale(int scale)
  * XC_VIDEO_FLAGS_WIDESCREEN is bit 0 of that. */
 unsigned video_xc_video_value(void)
 {
-    return g_aspect != VIDEO_ASPECT_4_3_FULL ? 0x00010000u : 0u;
+    return eff_aspect() != VIDEO_ASPECT_4_3_FULL ? 0x00010000u : 0u;
 }
 
 void video_set_aspect(int aspect)
@@ -191,7 +239,7 @@ void video_sync_guest_widescreen(void)
      * 00 00 10 3F is the complete little-endian float 9/16; write all
      * four bytes so non-exact ratios such as 9/21 retain their mantissa.
      * Projection routines (e.g. sub_00027720) read this through MEMF. */
-    *(volatile float *)(m + 0x251620) = video_projection_ratio(g_aspect);
+    *(volatile float *)(m + 0x251620) = video_projection_ratio(g_aspect);   /* custom size: real h / w */
     /* 0.1.35: the game's default for its movie display option (Options; 0
      * = 4:3, 1 = 16:9) is the .data byte 0x3F456C = 0. It is read when a
      * new save is made (sub_000204B0) and by the Options Default buttons
@@ -213,7 +261,7 @@ void video_sync_guest_widescreen(void)
     return;
 #endif
 #if defined(DOA3_XBE_ID_JAPAN) || defined(DOA3_XBE_ID_USA)
-    int on = g_aspect != VIDEO_ASPECT_4_3_FULL;
+    int on = eff_aspect() != VIDEO_ASPECT_4_3_FULL;
     if (!g_xbox_mem_offset || *pp_w != 0x2D0u) return;
     if (on) { *ws |= 1u;  *pp_fl |= 0x10u;  *vflag |= 1u; }
     else    { *ws &= ~1u; *pp_fl &= ~0x10u; *vflag &= ~1u; }
@@ -302,7 +350,7 @@ void video_apply_window_mode(HWND hwnd, int mode)
     } else {
         unsigned cw, ch;
         RECT r, wa = mi.rcWork;
-        video_base_size(g_aspect, &cw, &ch);
+        video_base_size(eff_aspect(), &cw, &ch);
         r.left = 0; r.top = 0; r.right = (LONG)cw; r.bottom = (LONG)ch;
         AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
         SetWindowLongPtrA(hwnd, GWL_STYLE, WS_OVERLAPPEDWINDOW | WS_VISIBLE);

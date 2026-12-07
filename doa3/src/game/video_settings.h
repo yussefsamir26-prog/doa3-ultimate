@@ -71,6 +71,19 @@ void video_set_movie_full_range(int on);
 int  video_get_reflection_scale(void);
 void video_set_reflection_scale(int scale);
 
+/* Fork: custom internal resolution, any width x height from 160 to 8192. When
+ * set, the guest target is exactly that size and its shape becomes the
+ * projection ratio. Applied at the next frame boundary. */
+#define VIDEO_CUSTOM_SIZE_MIN 160
+#define VIDEO_CUSTOM_SIZE_MAX 8192
+int  video_get_custom_width(void);
+int  video_get_custom_height(void);
+void video_set_custom_size(int width, int height);   /* 0, 0 or out of range = preset */
+/* The aspect ratio chosen in the menu (video_get_aspect returns the one the
+ * renderer uses, which follows a custom size). */
+int  video_get_aspect_setting(void);
+
+
 /* Host size of the guest render target for an aspect at the current internal
  * resolution: 480 lines at 1x, 960 at 2x, 1440 at 3x, 1920 at 4x. */
 void video_guest_target_size(int aspect, unsigned *w, unsigned *h);

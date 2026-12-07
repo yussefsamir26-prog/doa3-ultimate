@@ -1,0 +1,26 @@
+name: Build test
+
+# Fork addition: builds DOA3.exe on every push to a non-master branch and keeps
+# it as a workflow artifact. Nothing is released and no game files are involved.
+on:
+  push:
+    branches-ignore: [master]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        shell: pwsh
+        run: cmake -S doa3 -B doa3/build -A x64
+      - name: Build
+        shell: pwsh
+        run: cmake --build doa3/build --config Release --target doa3 -- /m
+      - name: Upload exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: DOA3-ultimate-${{ github.sha }}
+          path: doa3/build/release/DOA3.exe
+          if-no-files-found: error
