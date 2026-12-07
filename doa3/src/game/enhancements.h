@@ -8,13 +8,13 @@
 extern "C" {
 #endif
 
-/* Audience density, percent (100 = as the game draws). Thins out small, far
+/* Audience: 100 = as the game draws, 0 = removed (the menu has On/Off). Removes small, far
  * batches that the game repeats many times per frame (crowd figures). */
 int  enh_audience_density(void);
 void enh_set_audience_density(int pct);
 /* Called per GPU draw while the density is below 100: non-zero means skip
- * this draw. small_far is non-zero for a small, distant batch (the only kind
- * that may be thinned); screen_x/y is its centre in 960x720 units, used to
+ * this draw. small_far is 2 for a small, distant batch (the kind that may be
+ * removed) and 1 for one just over that limit (kept removed only if it was last frame); screen_x/y is its centre in 960x720 units, used to
  * keep the choice stable per object from frame to frame. */
 int  enh_audience_skip(unsigned frame, unsigned tex0, unsigned nverts, unsigned nidx, int small_far,
                        float screen_x, float screen_y, float box_w, float box_h, float depth_w, int offscreen);

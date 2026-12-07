@@ -546,12 +546,10 @@ void DrawVideoSection()
                    "Press Save to keep it for next time; Use preset goes back to the settings above.");
         ImGui::SeparatorText("Audience");
         {
-            int ad = enh_audience_density();
-            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 18.0f);
-            if (ImGui::SliderInt("Audience density", &ad, 0, 100, "%d%%")) enh_set_audience_density(ad);
-            HelpMarker("Thins out small, distant crowd figures in stages like X Octagon (100% = as the game draws). "
-                       "Experimental: it removes a share of small far-away models the game repeats dozens of times "
-                       "per frame, so set it back to 100% if something looks wrong.");
+            bool noaud = enh_audience_density() < 100;
+            if (ImGui::Checkbox("Remove audience", &noaud)) enh_set_audience_density(noaud ? 0 : 100);
+            HelpMarker("Removes the small, distant crowd figures in stages like X Octagon so the game runs faster. "
+                       "Off draws the stage exactly as the game does. Experimental.");
             {
                 int left = enh_audience_log_frames_left();
                 if (left > 0) ImGui::TextDisabled("Recording audience log... %d frames left", left);

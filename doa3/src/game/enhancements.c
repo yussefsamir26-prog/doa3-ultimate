@@ -100,7 +100,7 @@ static int audience_decide(unsigned frame, unsigned tex0, unsigned nv, unsigned 
     g_last_active = 0; g_last_fresh = 0;
     c = group_slot((int)g_cur, key, 1);
     if (c) (*c)++;
-    if (g_aud >= 100 || !small_far) return 0;
+    if (g_aud >= 100 || small_far == 0) return 0;   /* small_far: 2 = clearly small and far, 1 = only just over the limit */
 
     p1 = group_slot(t1, key, 0);
     p2 = group_slot(t2, key, 0);
@@ -126,6 +126,12 @@ static int audience_decide(unsigned frame, unsigned tex0, unsigned nv, unsigned 
                     i = e->next;
                 }
             }
+        if (small_far == 1 && (best < 0 || !prev->e[best].skip)) {
+            /* Just over the limit: an object only keeps being removed if it was removed last frame,
+             * so one growing past the limit does not pop in and out. */
+            if (best >= 0) prev->e[best].used = 1;
+            return 0;
+        }
         if (best >= 0) {
             prev->e[best].used = 1; skip = prev->e[best].skip; found = 1;
             g_gsum[0] += x - (float)prev->e[best].x; g_gsum[1] += y - (float)prev->e[best].y; g_gn++;
@@ -241,7 +247,10 @@ int enh_audience_skip(unsigned frame, unsigned tex0, unsigned nv, unsigned ni, i
 
 void enh_load(void)
 {
-    enh_set_audience_density((int)GetPrivateProfileIntA("Enhancements", "AudienceDensity", 100, doa3_settings_ini_path()));
+    {   /* on/off: anything below 100 means the audience is removed */
+        int v = (int)GetPrivateProfileIntA("Enhancements", "AudienceDensity", 100, doa3_settings_ini_path());
+        enh_set_audience_density(v < 100 ? 0 : 100);
+    }
 }
 
 int enh_save(void)

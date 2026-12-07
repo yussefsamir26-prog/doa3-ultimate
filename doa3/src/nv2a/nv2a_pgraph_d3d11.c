@@ -3587,7 +3587,9 @@ static int nv_small_far_draw(uint32_t nv, float *info)
     }
     info[0] = (x0 + x1) * 0.5f / sc; info[1] = (y0 + y1) * 0.5f / sc;
     info[2] = (x1 - x0) / sc; info[3] = (y1 - y0) / sc; info[4] = wmin;
-    return wmin >= 9.0f && (x1 - x0) <= 45.0f * sc && (y1 - y0) <= 70.0f * sc;
+    if (wmin >= 9.0f && (x1 - x0) <= 45.0f * sc && (y1 - y0) <= 70.0f * sc) return 2;
+    if (wmin >= 7.0f && (x1 - x0) <= 60.0f * sc && (y1 - y0) <= 95.0f * sc) return 1;   /* hysteresis band */
+    return 0;
 }
 
 static int nv_gpu_ff_submit(IDirect3DDevice8 *dev, const NvBatchCtx *ctx, int prim, int is_quads)
