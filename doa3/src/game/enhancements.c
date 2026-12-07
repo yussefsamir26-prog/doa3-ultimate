@@ -40,7 +40,7 @@ typedef struct { AudEnt e[AUD_MAX]; int head[AUD_CELLS]; int n; } AudTab;
 
 static unsigned g_gkey[3][AUD_GROUPS], g_gcnt[3][AUD_GROUPS];
 static AudTab g_tab[2];
-static unsigned g_frame_seen, g_cur;          /* g_cur: slot of the running frame */
+static unsigned g_frame_seen, g_cur, g_par;          /* g_cur: slot of the running frame */
 static int g_acc;                              /* even spreading of fresh choices */
 static float g_goff[2], g_gsum[2]; static int g_gn;   /* camera motion between frames, from matches */
 
@@ -88,9 +88,10 @@ static int audience_decide(unsigned frame, unsigned tex0, unsigned nv, unsigned 
         if (!inited) { tab_clear(&g_tab[0]); tab_clear(&g_tab[1]); inited = 1; }
         g_frame_seen = frame;
         g_cur = (g_cur + 1u) % 3u;
+        g_par ^= 1u;                        /* tab parity must alternate every frame (g_cur has period 3) */
         memset(g_gkey[g_cur], 0, sizeof g_gkey[0]);
         memset(g_gcnt[g_cur], 0, sizeof g_gcnt[0]);
-        tab_clear(&g_tab[g_cur & 1u]);
+        tab_clear(&g_tab[g_par]);
         g_acc = 0;
         if (g_gn >= 4) { g_goff[0] = g_gsum[0] / (float)g_gn; g_goff[1] = g_gsum[1] / (float)g_gn; }
         else g_goff[0] = g_goff[1] = 0.0f;
@@ -107,8 +108,8 @@ static int audience_decide(unsigned frame, unsigned tex0, unsigned nv, unsigned 
     if (!((p1 && *p1 >= AUD_MIN) || (p2 && *p2 >= AUD_MIN))) return 0;
     g_last_active = 1;
 
-    cur = &g_tab[g_cur & 1u];
-    prev = &g_tab[(g_cur + 1u) & 1u];
+    cur = &g_tab[g_par];
+    prev = &g_tab[g_par ^ 1u];
     {
         float qx = x - g_goff[0], qy = y - g_goff[1];   /* where it was last frame, if the whole view moved */
         int cx = (int)floorf(qx / AUD_CELL_PX), cy = (int)floorf(qy / AUD_CELL_PX), dx, dy;
