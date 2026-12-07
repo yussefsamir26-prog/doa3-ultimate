@@ -29,6 +29,7 @@
 #include "../game/debug_capture.h"
 #include "../game/debug_settings.h"
 #include "../game/video_settings.h"
+#include "../game/enhancements.h"
 #include "../perf_capture.h"
 extern IDirect3DDevice8 *xbox_GetD3DDevice(void);
 extern HRESULT d3d8_CreateUploadTexture(UINT, UINT, UINT, D3DFORMAT, IDirect3DTexture8 **);
@@ -3559,6 +3560,32 @@ static __inline uint32_t nv_attr_color(const NvAttrReader *r, uint32_t index, ui
 LONGLONG g_doa3_dt[6];       /* fetch, state, constants, combiners, d3d draw, cleanup */
 unsigned g_doa3_dt_n;        /* timed draws (one in 16, 0.0.192) */
 unsigned g_doa3_dt_all;      /* every GPU-path draw */
+/* Crowd figures are small and far on screen; trees, props and fighters are not.
+ * True when the batch's projected box is at most ~45x70 px (at 960x720) and
+ * every vertex is in front of the camera at w >= 9. */
+static int nv_small_far_draw(uint32_t nv, float *cx, float *cy)
+{
+    unsigned sw = (g_pg.surface_clip_h >> 16) & 0xFFFF;
+    float sc = sw ? (float)sw / 960.0f : 1.0f, ox = g_pg.vp_offset[0], oy = g_pg.vp_offset[1];
+    float x0 = 1e30f, x1 = -1e30f, y0 = 1e30f, y1 = -1e30f;
+    uint32_t v;
+    *cx = *cy = 0.0f;
+    if (nv == 0 || nv > 128) return 0;
+    for (v = 0; v < nv; v++) {
+        const float *in = s_gv[v].pos;
+        float c[4]; int r;
+        for (r = 0; r < 4; r++)
+            c[r] = in[0] * g_pg.composite[r * 4 + 0] + in[1] * g_pg.composite[r * 4 + 1] +
+                   in[2] * g_pg.composite[r * 4 + 2] + in[3] * g_pg.composite[r * 4 + 3];
+        if (!(c[3] >= 9.0f)) return 0;
+        c[0] = c[0] / c[3] + ox; c[1] = c[1] / c[3] + oy;
+        if (c[0] < x0) x0 = c[0]; if (c[0] > x1) x1 = c[0];
+        if (c[1] < y0) y0 = c[1]; if (c[1] > y1) y1 = c[1];
+    }
+    *cx = (x0 + x1) * 0.5f / sc; *cy = (y0 + y1) * 0.5f / sc;
+    return (x1 - x0) <= 45.0f * sc && (y1 - y0) <= 70.0f * sc;
+}
+
 static int nv_gpu_ff_submit(IDirect3DDevice8 *dev, const NvBatchCtx *ctx, int prim, int is_quads)
 {
     uint32_t n = g_pg.idx_count, i, lo = 0, nv = 0, ni = 0, need_idx;
@@ -3822,7 +3849,7 @@ static int nv_gpu_ff_submit(IDirect3DDevice8 *dev, const NvBatchCtx *ctx, int pr
             for (j = 0; j < 3; j++) { cb.light_spec[k][j] = g_pg.light[k].spec[j]; cb.light_half[k][j] = g_pg.light[k].half[j]; }
         }
     }
-    if (g_pg.fog_enable) {
+    if g_pg.fog_enable {
         /* NV2A fog (xemu's vsh fog): distance from the generator, factor
          * from the table mode with SET_FOG_PARAMS bias/scale. */
         int m;
@@ -3912,6 +3939,14 @@ static int nv_gpu_ff_submit(IDirect3DDevice8 *dev, const NvBatchCtx *ctx, int pr
     {
         int clipped = nv_apply_window_clip(0);
         dev->lpVtbl->BeginScene(dev);
+        int aud_skip = 0;
+        if (enh_audience_density() < 100) {   /* fork: Audience density */
+            float ax, ay;
+            int sf = nv_small_far_draw(nv, &ax, &ay);
+            aud_skip = enh_audience_skip(g_pg.frame, g_pg.tex[0].offset ^ (d3d8_OffscreenTargetActive() ? 0x5BD1E995u : 0u),
+                                         nv, ni, sf, ax, ay);
+        }
+        if (!aud_skip)
         d3d8_DrawNv2aFF(s_gv, nv, s_gi, ni,
                         (prim == D3DPT_TRIANGLESTRIP) ? 5 /* D3D11 TRIANGLESTRIP */ : 4 /* TRIANGLELIST */,
                         &cb);

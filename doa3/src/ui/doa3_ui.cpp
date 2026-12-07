@@ -18,6 +18,7 @@ extern "C" {
 #include "pad_mapping.h"
 extern "C" const char *ds4_model_name(int slot);   /* input/ds4_device.c */
 #include "../game/video_settings.h"
+#include "../game/enhancements.h"
 #include "../game/audio_settings.h"
 #include "../game/game_audio.h"
 #include "../game/debug_settings.h"
@@ -482,12 +483,14 @@ void DrawVideoSection()
         video_set_window_mode(VIDEO_BORDERLESS);
         video_set_aspect(VIDEO_ASPECT_16_9);
         video_set_scale(3);
+        video_set_custom_size(0, 0);
+        enh_reset();
         g_menu_scale = 100;
         ResetPerformanceOverlay();
         SetStatus("Video settings reset to defaults");
         break;
     case 2: {
-        int ok = video_settings_save();
+        int ok = video_settings_save() && enh_save();
         char v[16]; _snprintf_s(v, sizeof v, _TRUNCATE, "%d", g_menu_scale);
         ok = WritePrivateProfileStringA("General", "MenuScale", v, doa3_settings_ini_path()) && ok;
         SetStatus(ok ? "Saved doa3_settings.ini" : "Could not write doa3_settings.ini");
@@ -502,15 +505,55 @@ void DrawVideoSection()
         wm != video_get_window_mode())
         video_set_window_mode(wm);
 
-    int ar = video_get_aspect();
+    int ar = video_get_aspect_setting();
     if (ImGui::Combo("Aspect ratio", &ar, kAspect, IM_ARRAYSIZE(kAspect)) &&
-        ar != video_get_aspect())
+        ar != video_get_aspect_setting())
         video_set_aspect(ar);
 
     int sc = video_get_scale() - 1;
     if (ImGui::Combo("Internal resolution", &sc, kScale, IM_ARRAYSIZE(kScale)) &&
         sc + 1 != video_get_scale())
         video_set_scale(sc + 1);
+
+    /* Fork: custom resolution and audience density. */
+    {
+        /* Custom resolution: type any width and height, then press Apply. */
+        static int ui_w = 0, ui_h = 0;
+        if (ui_w <= 0 || ui_h <= 0) {
+            unsigned gw, gh;
+            video_guest_target_size(video_get_aspect(), &gw, &gh);
+            ui_w = (int)gw; ui_h = (int)gh;
+        }
+        ImGui::SeparatorText("Custom resolution");
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8.0f);
+        ImGui::InputInt("Width", &ui_w, 0, 0);
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 8.0f);
+        ImGui::InputInt("Height", &ui_h, 0, 0);
+        if (ui_w < VIDEO_CUSTOM_SIZE_MIN) ui_w = VIDEO_CUSTOM_SIZE_MIN;
+        if (ui_w > VIDEO_CUSTOM_SIZE_MAX) ui_w = VIDEO_CUSTOM_SIZE_MAX;
+        if (ui_h < VIDEO_CUSTOM_SIZE_MIN) ui_h = VIDEO_CUSTOM_SIZE_MIN;
+        if (ui_h > VIDEO_CUSTOM_SIZE_MAX) ui_h = VIDEO_CUSTOM_SIZE_MAX;
+        if (ImGui::Button("Apply")) video_set_custom_size(ui_w, ui_h);
+        ImGui::SameLine();
+        if (ImGui::Button("Use preset")) video_set_custom_size(0, 0);
+        if (video_get_custom_width() > 0)
+            ImGui::TextDisabled("Rendering at %d x %d (custom)", video_get_custom_width(), video_get_custom_height());
+        else
+            ImGui::TextDisabled("Using the aspect ratio and internal resolution above");
+        HelpMarker("Type any width and height (160 to 8192) and press Apply. The picture is rendered at exactly "
+                   "that size and the view follows its shape. While a custom size is active it replaces the "
+                   "Aspect ratio and Internal resolution above. Very large sizes need a strong GPU. "
+                   "Press Save to keep it for next time; Use preset goes back to the settings above.");
+        ImGui::SeparatorText("Audience");
+        {
+            int ad = enh_audience_density();
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 18.0f);
+            if (ImGui::SliderInt("Audience density", &ad, 0, 100, "%d%%")) enh_set_audience_density(ad);
+            HelpMarker("Thins out small, distant crowd figures in stages like X Octagon (100% = as the game draws). "
+                       "Experimental: it removes a share of small far-away models the game repeats dozens of times "
+                       "per frame, so set it back to 100% if something looks wrong.");
+        }
+    }
 
     /* 0.2.17: the Escape menu's own size (was in General in 0.2.16). */
     ImGui::Spacing();
