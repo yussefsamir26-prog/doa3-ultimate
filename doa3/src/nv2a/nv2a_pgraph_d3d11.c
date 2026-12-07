@@ -3849,7 +3849,7 @@ static int nv_gpu_ff_submit(IDirect3DDevice8 *dev, const NvBatchCtx *ctx, int pr
             for (j = 0; j < 3; j++) { cb.light_spec[k][j] = g_pg.light[k].spec[j]; cb.light_half[k][j] = g_pg.light[k].half[j]; }
         }
     }
-    if g_pg.fog_enable {
+    if (g_pg.fog_enable) {
         /* NV2A fog (xemu's vsh fog): distance from the generator, factor
          * from the table mode with SET_FOG_PARAMS bias/scale. */
         int m;
