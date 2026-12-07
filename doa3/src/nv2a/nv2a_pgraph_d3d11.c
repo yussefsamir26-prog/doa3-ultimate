@@ -4007,7 +4007,7 @@ geometry_ready:
         dev->lpVtbl->BeginScene(dev);
         int topology=(prim == D3DPT_TRIANGLESTRIP) ? 5 : 4;
         /* fork: Audience density thins small, far, heavily repeated batches. */
-        int aud_skip = enh_audience_skip(g_pg.frame, g_pg.tex[0].offset, nv, ni,
+        int aud_skip = enh_audience_skip(g_pg_host.frame, g_pg.tex[0].offset, nv, ni,
                                          enh_audience_density() < 100 ? nv_small_far_draw(draw_verts, nv) : 0);
         /* Admit GPU buffers only on a verified second use. One-off animated
          * geometry keeps the existing upload rings, avoiding CreateBuffer
