@@ -38,7 +38,7 @@ void enh_set_audience_density(int pct) { g_aud = pct < 0 ? 0 : (pct > 100 ? 100 
 typedef struct { unsigned key; short x, y; unsigned char skip, dens, used, pad; int next; } AudEnt;
 typedef struct { AudEnt e[AUD_MAX]; int head[AUD_CELLS]; int n; } AudTab;
 
-static unsigned g_gkey[3][AUD_GROUPS], g_gcnt[3][AUD_GROUPS];
+static unsigned g_gkey[3][AUD_GROUPS], g_gcnt[3][AUD_GROUPS], g_gsf[3][AUD_GROUPS];
 static AudTab g_tab[2];
 static unsigned g_frame_seen, g_cur, g_par;          /* g_cur: slot of the running frame */
 static int g_acc;                              /* even spreading of fresh choices */
@@ -76,7 +76,7 @@ static void tab_clear(AudTab *t)
 
 static int g_last_active, g_last_fresh;       /* set by audience_decide, read by the log */
 
-static int audience_decide(unsigned frame, unsigned tex0, unsigned nv, unsigned ni, int small_far, float x, float y)
+static int audience_decide(unsigned frame, unsigned tex0, unsigned nv, unsigned ni, int small_far, float x, float y, float bw, float bh, float dw)
 {
     unsigned key = group_key(tex0, nv, ni);
     unsigned *c, *p1, *p2;
@@ -91,6 +91,7 @@ static int audience_decide(unsigned frame, unsigned tex0, unsigned nv, unsigned 
         g_par ^= 1u;                        /* tab parity must alternate every frame (g_cur has period 3) */
         memset(g_gkey[g_cur], 0, sizeof g_gkey[0]);
         memset(g_gcnt[g_cur], 0, sizeof g_gcnt[0]);
+        memset(g_gsf[g_cur], 0, sizeof g_gsf[0]);
         tab_clear(&g_tab[g_par]);
         g_acc = 0;
         if (g_gn >= 4) { g_goff[0] = g_gsum[0] / (float)g_gn; g_goff[1] = g_gsum[1] / (float)g_gn; }
@@ -100,14 +101,25 @@ static int audience_decide(unsigned frame, unsigned tex0, unsigned nv, unsigned 
     }
     g_last_active = 0; g_last_fresh = 0;
     c = group_slot((int)g_cur, key, 1);
-    if (c) (*c)++;
-    if (g_aud >= 100 || small_far == 0) return 0;   /* small_far: 2 = clearly small and far, 1 = only just over the limit */
+    if (c) { (*c)++; if (small_far) g_gsf[g_cur][c - g_gcnt[g_cur]]++; }
+    if (g_aud >= 100) return 0;
 
+    /* Group-level rule, no per-object memory: a group that was crowd-like in
+     * either of the last two frames (12+ draws, at least half small and far) is
+     * removed as a whole, every draw up to a generous size cap. Nothing depends
+     * on screen position or on a size threshold that figures cross as they move. */
     p1 = group_slot(t1, key, 0);
     p2 = group_slot(t2, key, 0);
-    if (!((p1 && *p1 >= AUD_MIN) || (p2 && *p2 >= AUD_MIN))) return 0;
-    g_last_active = 1;
-
+    {
+        int crowd = 0;
+        if (p1 && *p1 >= AUD_MIN && g_gsf[t1][p1 - g_gcnt[t1]] * 2u >= *p1) crowd = 1;
+        if (p2 && *p2 >= AUD_MIN && g_gsf[t2][p2 - g_gcnt[t2]] * 2u >= *p2) crowd = 1;
+        if (!crowd) return 0;
+        g_last_active = 1;
+        if (small_far) return 1;
+        return (bw > 0.0f && bw <= 150.0f && bh <= 230.0f && dw >= 4.0f) ? 1 : 0;
+    }
+#if 0
     cur = &g_tab[g_par];
     prev = &g_tab[g_par ^ 1u];
     {
@@ -154,6 +166,7 @@ static int audience_decide(unsigned frame, unsigned tex0, unsigned nv, unsigned 
         }
         return skip;
     }
+#endif
 }
 
 /* ---- diagnostic log ---- */
@@ -241,7 +254,7 @@ int enh_audience_skip(unsigned frame, unsigned tex0, unsigned nv, unsigned ni, i
         g_lf_frame = frame;
         if (--g_log_left <= 0) log_finish();
     }
-    skip = audience_decide(frame, tex0, nv, ni, small_far, x, y);
+    skip = audience_decide(frame, tex0, nv, ni, small_far, x, y, bw, bh, dw);
     if (g_log) log_draw(tex0, nv, ni, small_far, skip, bw, bh, dw, off);
     return skip;
 }
