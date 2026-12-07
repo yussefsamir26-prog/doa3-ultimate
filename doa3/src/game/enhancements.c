@@ -42,6 +42,7 @@ static unsigned g_gkey[3][AUD_GROUPS], g_gcnt[3][AUD_GROUPS];
 static AudTab g_tab[2];
 static unsigned g_frame_seen, g_cur;          /* g_cur: slot of the running frame */
 static int g_acc;                              /* even spreading of fresh choices */
+static float g_goff[2], g_gsum[2]; static int g_gn;   /* camera motion between frames, from matches */
 
 static unsigned group_key(unsigned tex0, unsigned nv, unsigned ni)
 {
@@ -91,6 +92,9 @@ static int audience_decide(unsigned frame, unsigned tex0, unsigned nv, unsigned 
         memset(g_gcnt[g_cur], 0, sizeof g_gcnt[0]);
         tab_clear(&g_tab[g_cur & 1u]);
         g_acc = 0;
+        if (g_gn >= 4) { g_goff[0] = g_gsum[0] / (float)g_gn; g_goff[1] = g_gsum[1] / (float)g_gn; }
+        else g_goff[0] = g_goff[1] = 0.0f;
+        g_gsum[0] = g_gsum[1] = 0.0f; g_gn = 0;
         t1 = (int)((g_cur + 2u) % 3u); t2 = (int)((g_cur + 1u) % 3u);
     }
     g_last_active = 0; g_last_fresh = 0;
@@ -106,7 +110,8 @@ static int audience_decide(unsigned frame, unsigned tex0, unsigned nv, unsigned 
     cur = &g_tab[g_cur & 1u];
     prev = &g_tab[(g_cur + 1u) & 1u];
     {
-        int cx = (int)floorf(x / AUD_CELL_PX), cy = (int)floorf(y / AUD_CELL_PX), dx, dy;
+        float qx = x - g_goff[0], qy = y - g_goff[1];   /* where it was last frame, if the whole view moved */
+        int cx = (int)floorf(qx / AUD_CELL_PX), cy = (int)floorf(qy / AUD_CELL_PX), dx, dy;
         int best = -1; float bd = AUD_MATCH_PX * AUD_MATCH_PX;
         int skip, found = 0;
         for (dy = -1; dy <= 1; dy++)
@@ -115,13 +120,16 @@ static int audience_decide(unsigned frame, unsigned tex0, unsigned nv, unsigned 
                 while (i >= 0) {
                     AudEnt *e = &prev->e[i];
                     if (e->key == key && !e->used && e->dens == (unsigned char)g_aud) {
-                        float ex = (float)e->x - x, ey = (float)e->y - y, d = ex * ex + ey * ey;
+                        float ex = (float)e->x - qx, ey = (float)e->y - qy, d = ex * ex + ey * ey;
                         if (d <= bd) { bd = d; best = i; }
                     }
                     i = e->next;
                 }
             }
-        if (best >= 0) { prev->e[best].used = 1; skip = prev->e[best].skip; found = 1; }
+        if (best >= 0) {
+            prev->e[best].used = 1; skip = prev->e[best].skip; found = 1;
+            g_gsum[0] += x - (float)prev->e[best].x; g_gsum[1] += y - (float)prev->e[best].y; g_gn++;
+        }
         else {                               /* fresh choice, evenly spread */
             g_last_fresh = 1;
             g_acc += g_aud;
